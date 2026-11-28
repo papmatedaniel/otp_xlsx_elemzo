@@ -1,0 +1,1171 @@
+<!DOCTYPE html>
+<html lang="hu" data-theme="dark">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>OTP Pénzügyi Elemző Platform</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx/dist/xlsx.full.min.js"></script>
+</head>
+
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>💳 OTP Pénzügyi Elemző Platform</h1>
+        <div id="fileSummary" style="color: var(--text-muted); font-size: 0.8rem; margin-top: 2px;">Nincs betöltött fájl – tölts be vagy húzz ide egy OTP .xlsx fájlt</div>
+      </div>
+      <div class="header-actions">
+        <input type="file" id="xlsxFileInput" accept=".xlsx,.xls,.csv" multiple style="display:none;" onchange="handleFileSelect(event)">
+        <button class="btn" onclick="document.getElementById('xlsxFileInput').click()">📂 XLSX betöltése</button>
+        <button class="btn" id="themeToggleBtn" onclick="toggleTheme()">☀️ Világos mód</button>
+        <button class="btn" onclick="openRuleModal()">🏷️ Új kategória</button>
+        <button class="btn" onclick="exportFilteredCSV()">📥 CSV Export</button>
+        <button class="btn" onclick="window.print()">🖨️ Nyomtatás / PDF</button>
+      </div>
+    </header>
+
+    <!-- FELSŐ SÁV: ÁTFOGÓ IDŐSOR -->
+    <div class="card">
+      <div class="card-title">
+        <span>📈 Átfogó Pénzforgalmi Tendencia</span>
+        <button class="btn" onclick="openModal()">⛶ Teljes képernyő</button>
+      </div>
+      <div id="trendToolbar" style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:10px;">
+        <button class="btn" id="btnLinear" onclick="setScaleMode('linear')">Normál skála</button>
+        <button class="btn active" id="btnLog" onclick="setScaleMode('logarithmic')">📊 Logaritmikus</button>
+        <button class="btn" id="btnCap" onclick="toggleCapOutliers()">✂️ Levágás (max 3M Ft)</button>
+        <span style="border-left: 1px solid var(--border); height: 18px; margin: 0 4px;"></span>
+        <select id="trendYearFilter" onchange="updateTrendChart()">
+          <option value="all">Minden év</option>
+        </select>
+        <span style="border-left: 1px solid var(--border); height: 18px; margin: 0 4px;"></span>
+        <label
+          style="font-size:0.82rem; color:var(--text-muted); display:inline-flex; align-items:center; gap:6px; cursor:pointer;">
+          <input type="checkbox" id="excludeTransfersGlobal" onchange="updateTrendChart(); renderDetails();" checked>
+          Belső mozgások kizárása a költésekből
+        </label>
+      </div>
+      <div class="chart-container-large">
+        <canvas id="monthlyTrendChart"></canvas>
+      </div>
+    </div>
+
+    <!-- VEZÉRLŐ PULT -->
+    <div class="filter-panel">
+      <div style="display:flex; align-items:center; gap:8px;">
+        <label style="font-weight:600; color:var(--accent);">Időszak:</label>
+        <select id="viewMode" onchange="switchViewMode()">
+          <option value="month" selected>📅 Hónap</option>
+          <option value="year">📆 Teljes Év</option>
+          <option value="range">↔️ Egyéni Intervallum</option>
+        </select>
+      </div>
+      <div id="monthSelectorContainer" style="display:flex; align-items:center; gap:6px;">
+        <select id="monthSelect" onchange="renderDetails()"></select>
+      </div>
+      <div id="yearSelectorContainer" style="display:none; align-items:center; gap:6px;">
+        <select id="yearSelect" onchange="renderDetails()"></select>
+      </div>
+      <div id="rangeSelectorContainer" style="display:none; align-items:center; gap:6px;">
+        <select id="rangeStart" onchange="renderDetails()"></select>
+        <span style="color:var(--text-muted);">-</span>
+        <select id="rangeEnd" onchange="renderDetails()"></select>
+      </div>
+      <div style="flex:1;"></div>
+      <div id="momIndicator" style="font-size:0.82rem;"></div>
+    </div>
+
+    <!-- KPI ÉS DIAGRAMOK -->
+    <div class="analytics-grid">
+      <div style="display:flex; flex-direction:column; gap:14px;">
+        <div class="card">
+          <div class="card-title">
+            <span id="detailPeriodTitle">Időszak statisztikái</span>
+            <span id="periodDurationBadge" class="badge">1 hónap</span>
+          </div>
+          <div class="stats-subgrid">
+            <div class="stat-item">
+              <div class="stat-label">Valós Fogyasztás</div>
+              <div class="card-value" style="color: var(--danger);" id="detailExpense">0 Ft</div>
+            </div>
+            <div class="stat-item">
+              <div class="stat-label">Összes Bevétel</div>
+              <div class="card-value" style="color: var(--success);" id="detailIncome">0 Ft</div>
+            </div>
+            <div class="stat-item">
+              <div class="stat-label">Egyenleg (Megtakarítás)</div>
+              <div class="card-value" id="detailBalance">0 Ft</div>
+            </div>
+            <div class="stat-item">
+              <div class="stat-label">Havi Átlagos Kiadás</div>
+              <div class="card-value" style="color: var(--accent);" id="detailAvgExpense">0 Ft</div>
+            </div>
+            <div class="stat-item">
+              <div class="stat-label">Fix Előfizetés / Rezsi</div>
+              <div class="card-value" style="color: var(--warning);" id="detailRecurring">0 Ft</div>
+            </div>
+            <div class="stat-item">
+              <div class="stat-label">Belső Mozgatás</div>
+              <div class="card-value" style="color: var(--text-muted);" id="detailTransfers">0 Ft</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- HÓKÖZI KÖLTÉSI GÖRBE (BURN-DOWN) -->
+        <div class="card">
+          <div class="card-title">
+            <span>📉 Hóközi költési lefutás (Kumulált kiadások)</span>
+            <span style="font-size:0.75rem; color:var(--text-muted);">Aktuális vs. Előző hó</span>
+          </div>
+          <div style="position:relative; height:240px; width:100%; min-width:0;">
+            <canvas id="burndownChart"></canvas>
+          </div>
+        </div>
+
+        <!-- KÖLTÉSEK KATEGÓRIÁK SZERINT -->
+        <div class="card">
+          <div class="card-title">Kiadások Kategóriák Szerint</div>
+          <div style="position:relative; height:260px; width:100%; min-width:0;">
+            <canvas id="categoryChart"></canvas>
+          </div>
+        </div>
+      </div>
+
+      <!-- JOBB OLDALI STATISZTIKÁK -->
+      <div style="display:flex; flex-direction:column; gap:14px;">
+        <!-- ATM BLOKK -->
+        <div class="card">
+          <div class="card-title">🏧 Készpénzfelvételi Statisztika (ATM)</div>
+          <div class="stats-subgrid" style="grid-template-columns: 1fr 1fr;">
+            <div class="stat-item">
+              <div class="stat-label">Felvett készpénz</div>
+              <div class="card-value" style="color: var(--warning); font-size: 1.15rem;" id="atmTotal">0 Ft</div>
+            </div>
+            <div class="stat-item">
+              <div class="stat-label">Készpénzarány</div>
+              <div class="card-value" style="font-size: 1.15rem;" id="atmRatio">0%</div>
+            </div>
+          </div>
+          <div style="margin-top:8px; font-size:0.78rem; color:var(--text-muted);" id="atmSummary">0 felvétel</div>
+        </div>
+
+        <!-- HŐTÉRKÉP -->
+        <div class="card">
+          <div class="card-title">Költési Hőtérkép (Hét napjai)</div>
+          <div class="heatmap-grid" style="margin-bottom:4px;">
+            <div class="hm-day">H</div>
+            <div class="hm-day">K</div>
+            <div class="hm-day">Sze</div>
+            <div class="hm-day">Cs</div>
+            <div class="hm-day">P</div>
+            <div class="hm-day">Szo</div>
+            <div class="hm-day">V</div>
+          </div>
+          <div id="hmCells" class="heatmap-grid"></div>
+        </div>
+
+        <div class="side-grid">
+          <div class="card">
+            <div class="card-title">Top 5 Bolt / Partner</div>
+            <div id="topMerchantsList"></div>
+          </div>
+          <div class="card">
+            <div class="card-title">Fix Díjak / Előfizetések</div>
+            <div id="recurringList"></div>
+          </div>
+        </div>
+
+        <!-- KOSÁRÉRTÉK TÁBLÁZAT -->
+        <div class="card">
+          <div class="card-title">🛒 Átlagos Kosárérték Alakulása</div>
+          <div id="inflationTable"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- TRANZAKCIÓS TÁBLÁZAT -->
+    <div class="card">
+      <div class="card-title">Tranzakciók Kifejtése</div>
+      <div class="table-controls"
+        style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:10px; margin-bottom:10px;">
+        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+          <select id="typeFilter" onchange="updateTable()">
+            <option value="all">Minden tranzakció</option>
+            <option value="expense">Csak Valós Kiadás</option>
+            <option value="income">Csak Bevétel</option>
+            <option value="atm">Csak Készpénzfelvétel (ATM)</option>
+            <option value="recurring">Csak Fix díjak/Előfizetések</option>
+            <option value="transfer">Csak Belső átvezetések</option>
+          </select>
+          <select id="sortSelect" onchange="updateTable()">
+            <option value="date_desc">Dátum: Legújabb elöl</option>
+            <option value="date_asc">Dátum: Legrégebbi elöl</option>
+            <option value="amount_abs_desc">Összeg: Legnagyobb elöl</option>
+          </select>
+          <input type="text" id="searchInput" placeholder="Keresés: 'munkabér, cég kft, fizetés'..."
+            oninput="updateTable()" style="width: 320px;"
+            title="Használj vesszőt (,) a VAGY kapcsolathoz, vagy mínuszt (-) a kizáráshoz!">
+        </div>
+        <div id="tableFilterSummary"
+          style="font-size:0.85rem; font-weight:600; color:var(--text-muted); display:flex; align-items:center; gap:8px;">
+        </div>
+      </div>
+      <div class="table-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th style="width:95px;">Dátum</th>
+              <th>Partner</th>
+              <th>Közlemény</th>
+              <th>Kategória</th>
+              <th style="text-align: right; width:130px;">Összeg</th>
+            </tr>
+          </thead>
+          <tbody id="txTable"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- TREND MODAL -->
+  <div id="trendModal" class="modal">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h2 style="color:var(--accent); font-size:1.15rem;">Átfogó Pénzforgalmi Tendencia (Kibővített nézet)</h2>
+        <button class="modal-close" onclick="closeModal()">&times;</button>
+      </div>
+      <div class="modal-body">
+        <canvas id="modalTrendChart"></canvas>
+      </div>
+    </div>
+  </div>
+
+  <!-- KATEGÓRIA SZABÁLY MODAL -->
+  <div id="ruleModal" class="modal">
+    <div class="modal-content" style="max-width: 480px; height: auto; margin: 10% auto;">
+      <div class="modal-header">
+        <h2 style="color:var(--accent); font-size:1.15rem;">Új Kategória Kulcsszó Rögzítése</h2>
+        <button class="modal-close" onclick="closeRuleModal()">&times;</button>
+      </div>
+      <div style="display:flex; flex-direction:column; gap:12px; margin-top:10px;">
+        <label>Keresési kulcsszó (pl. 'muller', 'autópálya', 'konditerem'):</label>
+        <input type="text" id="newKeyword" placeholder="pl. muller">
+        <label>Célkategória neve:</label>
+        <input type="text" id="newCategory" placeholder="pl. Vásárlás / Webshop">
+        <div style="font-size:0.78rem; color:var(--text-muted);">A szabály a böngésző tárhelyére mentődik el és azonnal
+          átsorolja a tételeket.</div>
+        <button class="btn" style="background:var(--accent); justify-content:center; padding:8px; color:#fff;"
+          onclick="saveCustomRule()">Mentés és frissítés</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let rawData = [];
+    let baseRules = [
+      { "name": "Szupermarket / Élelmiszer", "keywords": ["spar", "lidl", "aldi", "tesco", "cba", "auchan", "penny", "coop", "kifli", "prima"] },
+      { "name": "Közlekedés / Autó", "keywords": ["máv", "volán", "mol ", "omv", "shell", "bkk", "bkv", "parkolas", "autopalya", "taxi", "bolt", "uber"] },
+      { "name": "Rezsi / Számlák", "keywords": ["mvm", "e.on", "eon", "vizmu", "távhő", "szemét", "kozos koltseg", "telekom", "yettel", "vodafone", "digi"] },
+      { "name": "Előfizetések (Média/Tech)", "keywords": ["netflix", "spotify", "hbo", "youtube", "apple", "google", "microsoft", "adobe", "disney", "prime", "patreon", "openai"] },
+      { "name": "Vásárlás / Webshop", "keywords": ["alza", "emag", "media markt", "ikea", "jysk", "pepco", "kik", "rossmann", "dm", "decathlon", "amazon", "aliexpress"] },
+      { "name": "Étterem / Kaja", "keywords": ["foodora", "wolt", "mcdonalds", "burger king", "kfc", "starbucks", "pizza", "etterem", "bistro", "kavezo", "pekseg", "lipoti"] },
+      { "name": "Patika / Egészség", "keywords": ["gyogyszertar", "patika", "benu", "alma patika", "szimpatika", "rendelo", "klinika"] },
+      { "name": "Megtakarítás / Átvezetés", "keywords": ["államkincstár", "allamkincstar", "webkincstár", "webkincstar", "revolut", "wise", "sajat szamla", "megtakaritas", "megtakarítás", "ertekpapir", "értékpapír", "paypal"] }
+    ];
+
+    // --- INDEXEDDB TÁROLÁS (utoljára betöltött fájlok megőrzése újratöltéskor) ---
+    const DB_NAME = 'otp_analyzer_db';
+    const STORE_NAME = 'state';
+
+    function openDB() {
+      return new Promise((resolve, reject) => {
+        const req = indexedDB.open(DB_NAME, 1);
+        req.onupgradeneeded = e => {
+          const db = e.target.result;
+          if (!db.objectStoreNames.contains(STORE_NAME)) {
+            db.createObjectStore(STORE_NAME);
+          }
+        };
+        req.onsuccess = e => resolve(e.target.result);
+        req.onerror = e => reject(e.target.error);
+      });
+    }
+
+    async function saveStateToDB(records, summaryText) {
+      try {
+        const db = await openDB();
+        const tx = db.transaction(STORE_NAME, 'readwrite');
+        const store = tx.objectStore(STORE_NAME);
+        store.put({ records, summaryText }, 'latest');
+      } catch (e) { }
+    }
+
+    async function loadStateFromDB() {
+      try {
+        const db = await openDB();
+        return await new Promise((resolve, reject) => {
+          const tx = db.transaction(STORE_NAME, 'readonly');
+          const req = tx.objectStore(STORE_NAME).get('latest');
+          req.onsuccess = () => resolve(req.result || null);
+          req.onerror = () => resolve(null);
+        });
+      } catch (e) {
+        return null;
+      }
+    }
+
+    // --- XLSX / EXCEL BEOLVASÁS (SheetJS) ---
+    function parseExcelDate(val) {
+      if (val === null || val === undefined || val === '') return null;
+      if (typeof val === 'number') {
+        const parsed = XLSX.SSF.parse_date_code(val);
+        if (!parsed || !parsed.y) return null;
+        return { y: parsed.y, m: parsed.m, d: parsed.d };
+      }
+      if (val instanceof Date && !isNaN(val.getTime())) {
+        return { y: val.getFullYear(), m: val.getMonth() + 1, d: val.getDate() };
+      }
+      const str = String(val).trim();
+      const match = str.match(/(\d{4})[.\-\/](\d{1,2})[.\-\/](\d{1,2})/);
+      if (match) {
+        return { y: parseInt(match[1], 10), m: parseInt(match[2], 10), d: parseInt(match[3], 10) };
+      }
+      const fallback = new Date(str);
+      if (!isNaN(fallback.getTime())) {
+        return { y: fallback.getFullYear(), m: fallback.getMonth() + 1, d: fallback.getDate() };
+      }
+      return null;
+    }
+
+    function parseExcelAmount(val) {
+      if (val === null || val === undefined || val === '') return NaN;
+      if (typeof val === 'number') return Math.round(val);
+      const cleaned = String(val).replace(/[\s\u00A0]/g, '').replace(',', '.');
+      const num = parseFloat(cleaned);
+      return isNaN(num) ? NaN : Math.round(num);
+    }
+
+    function pad2(n) {
+      return String(n).padStart(2, '0');
+    }
+
+    async function processUploadedFiles(fileList) {
+      const files = Array.from(fileList || []);
+      if (!files.length) return;
+
+      if (typeof XLSX === 'undefined') {
+        alert('A SheetJS (XLSX) könyvtár nem töltődött be. Ellenőrizd az internetkapcsolatot!');
+        return;
+      }
+
+      const seenKeys = new Set();
+      const mergedRecords = [];
+
+      for (const file of files) {
+        try {
+          const buffer = await file.arrayBuffer();
+          const workbook = XLSX.read(buffer, { type: 'array' });
+          const firstSheetName = workbook.SheetNames[0];
+          const sheet = workbook.Sheets[firstSheetName];
+
+          // 15. sor a fejléc (0-index szerint 14), az adatok utána jönnek
+          const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, range: 14, raw: true, defval: '' });
+          if (rows.length <= 1) continue;
+
+          // Fejléc átugrása (i = 1-től)
+          for (let i = 1; i < rows.length; i++) {
+            const row = rows[i];
+            if (!row || row.length < 10) continue;
+
+            const dateObj = parseExcelDate(row[7]);
+            const amount = parseExcelAmount(row[9]);
+            if (!dateObj || isNaN(amount)) continue;
+
+            const partner = row[2] !== undefined && row[2] !== null ? String(row[2]).trim() : '';
+            const kozlemeny = row[4] !== undefined && row[4] !== null ? String(row[4]).trim() : '';
+            const kategoria = row[5] !== undefined && row[5] !== null && String(row[5]).trim() !== '' ? String(row[5]).trim() : 'Besorolatlan';
+            const bankId = row[6] !== undefined && row[6] !== null ? String(row[6]).trim() : '';
+
+            const ev = String(dateObj.y);
+            const honap = `${ev}-${pad2(dateObj.m)}`;
+            const datum = `${honap}-${pad2(dateObj.d)}`;
+
+            // Deduplikáció banki azonosító, vagy tartalom alapján
+            const dedupKey = bankId ? `id:${bankId}` : `fb:${datum}|${amount}|${partner}|${kozlemeny}`;
+            if (seenKeys.has(dedupKey)) continue;
+            seenKeys.add(dedupKey);
+
+            mergedRecords.push({
+              datum: datum,
+              nap_szam: dateObj.d,
+              honap: honap,
+              ev: ev,
+              partner: partner,
+              kozlemeny: kozlemeny,
+              kategoria: kategoria,
+              osszeg: amount
+            });
+          }
+        } catch (err) {
+          console.error('Hiba a fájl feldolgozásakor:', file.name, err);
+          alert(`Hiba történt a(z) ${file.name} beolvasásakor.`);
+        }
+      }
+
+      if (!mergedRecords.length) {
+        alert('Nem sikerült érvényes OTP tranzakciót kiolvasni a fájlból (ellenőrizd, hogy a 15. sorban vannak-e az oszlopfejlécek).');
+        return;
+      }
+
+      rawData = mergedRecords;
+      const summaryText = `${files.length} db Excel fájl (${rawData.length} tranzakció)`;
+      document.getElementById('fileSummary').innerText = summaryText;
+
+      await saveStateToDB(rawData, summaryText);
+      initDashboard();
+    }
+
+    function handleFileSelect(event) {
+      if (event.target.files && event.target.files.length > 0) {
+        processUploadedFiles(event.target.files);
+        event.target.value = '';
+      }
+    }
+
+    // Drag & Drop támogatás az egész oldalon
+    window.addEventListener('dragover', e => {
+      e.preventDefault();
+    });
+    window.addEventListener('drop', e => {
+      e.preventDefault();
+      if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+        processUploadedFiles(e.dataTransfer.files);
+      }
+    });
+
+    function getStoredTheme() {
+      return localStorage.getItem('otp_theme') || 'dark';
+    }
+
+    function applyTheme(theme) {
+      document.documentElement.setAttribute('data-theme', theme);
+      const btn = document.getElementById('themeToggleBtn');
+      if (btn) {
+        btn.innerText = (theme === 'dark') ? '☀️ Világos mód' : '🌙 Sötét mód';
+      }
+      localStorage.setItem('otp_theme', theme);
+
+      if (typeof updateTrendChart === 'function') updateTrendChart();
+      if (typeof renderDetails === 'function') renderDetails();
+    }
+
+    function toggleTheme() {
+      const current = document.documentElement.getAttribute('data-theme') || 'dark';
+      applyTheme(current === 'dark' ? 'light' : 'dark');
+    }
+
+    function getChartThemeColors() {
+      const isLight = document.documentElement.getAttribute('data-theme') === 'light';
+      return {
+        grid: isLight ? '#e2e8f0' : '#334155',
+        text: isLight ? '#64748b' : '#94a3b8'
+      };
+    }
+
+    const storedRules = localStorage.getItem('otp_user_rules');
+    if (storedRules) {
+      try {
+        const parsed = JSON.parse(storedRules);
+        baseRules = [...parsed, ...baseRules];
+      } catch (e) { }
+    }
+
+    let data = [];
+    function processDataWithRules() {
+      data = rawData.map(d => {
+        let smartCat = d.kategoria;
+        let isTransfer = false;
+        let isRecurring = false;
+        let isAtm = false;
+
+        const searchStr = (d.partner + " " + d.kozlemeny + " " + d.kategoria).toLowerCase();
+
+        if (searchStr.includes("atm") || searchStr.includes("készpénz") || searchStr.includes("keszpenz")) {
+          isAtm = true;
+          smartCat = "Készpénzfelvétel (ATM)";
+        }
+
+        if (searchStr.includes("revolut") || searchStr.includes("államkincstár") || searchStr.includes("allamkincstar") || searchStr.includes("webkincstár") || searchStr.includes("wise") || searchStr.includes("megtakarítás") || searchStr.includes("megtakaritas") || searchStr.includes("sajat szamla")) {
+          isTransfer = true;
+        }
+
+        const recurringKeys = ["netflix", "spotify", "telekom", "yettel", "vodafone", "mvm", "vizmu", "youtube", "apple.com/bill", "hbo", "kozos koltseg", "közös költség"];
+        if (recurringKeys.some(k => searchStr.includes(k))) {
+          isRecurring = true;
+        }
+
+        for (const cat of baseRules) {
+          if (cat.keywords && cat.keywords.some(k => searchStr.includes(k.toLowerCase()))) {
+            smartCat = cat.name;
+            if (cat.name.includes("Megtakarítás") || cat.name.includes("Átvezetés")) isTransfer = true;
+            break;
+          }
+        }
+
+        const parts = d.datum.split('-');
+        const dt = new Date(parts[0], parts[1] - 1, parts[2]);
+        const dayOfWeek = (dt.getDay() + 6) % 7;
+
+        return {
+          ...d,
+          smartCat: smartCat,
+          isTransfer: isTransfer,
+          isRecurring: isRecurring,
+          isAtm: isAtm,
+          dayOfWeek: dayOfWeek
+        };
+      });
+    }
+
+    let trendChart = null;
+    let modalChart = null;
+    let categoryChart = null;
+    let burndownChart = null;
+
+    let currentScaleType = 'logarithmic';
+    let capOutliers = false;
+
+    let allMonthsDesc = [];
+    let allMonthsAsc = [];
+    let allYearsAsc = [];
+
+    function initDashboard() {
+      processDataWithRules();
+
+      allMonthsDesc = [...new Set(data.map(d => d.honap))].sort().reverse();
+      allMonthsAsc = allMonthsDesc.slice().reverse();
+      allYearsAsc = [...new Set(data.map(d => d.ev))].sort();
+
+      const monthSel = document.getElementById('monthSelect');
+      monthSel.innerHTML = '';
+      allMonthsDesc.forEach(m => { const opt = document.createElement('option'); opt.value = m; opt.innerText = m; monthSel.appendChild(opt); });
+
+      const yearSel = document.getElementById('yearSelect');
+      const trendYearSel = document.getElementById('trendYearFilter');
+      yearSel.innerHTML = '';
+      trendYearSel.innerHTML = '<option value="all">Minden év</option>';
+      allYearsAsc.slice().reverse().forEach(y => {
+        const opt = document.createElement('option'); opt.value = y; opt.innerText = y + ' év'; yearSel.appendChild(opt);
+        const opt2 = document.createElement('option'); opt2.value = y; opt2.innerText = y + ' év'; trendYearSel.appendChild(opt2);
+      });
+
+      const rangeStartSel = document.getElementById('rangeStart');
+      const rangeEndSel = document.getElementById('rangeEnd');
+      rangeStartSel.innerHTML = '';
+      rangeEndSel.innerHTML = '';
+      allMonthsAsc.forEach(m => {
+        const opt1 = document.createElement('option'); opt1.value = m; opt1.innerText = m; rangeStartSel.appendChild(opt1);
+        const opt2 = document.createElement('option'); opt2.value = m; opt2.innerText = m; rangeEndSel.appendChild(opt2);
+      });
+      if (allMonthsAsc.length > 0) {
+        rangeStartSel.value = allMonthsAsc[Math.max(0, allMonthsAsc.length - 12)];
+        rangeEndSel.value = allMonthsAsc[allMonthsAsc.length - 1];
+      }
+
+      updateTrendChart();
+      renderDetails();
+    }
+
+    // Pontos formázás (pl. táblázatba, tooltipbe): 1 250 400 Ft
+    function formatFtFull(val) {
+      return new Intl.NumberFormat('hu-HU').format(Math.round(val)) + ' Ft';
+    }
+
+    // Okos, helytakarékos formázás (KPI kártyákba, kis dobozokba):
+    // 10M felett -> 12,4 M Ft
+    // 1M felett -> 1,25 M Ft
+    // 100e felett -> normál bontás
+    function formatFtCompact(val) {
+      const abs = Math.abs(val);
+      const sign = val < 0 ? '-' : '';
+
+      if (abs >= 10000000) {
+        return sign + (abs / 1000000).toFixed(1).replace('.', ',') + ' M Ft';
+      } else if (abs >= 1000000) {
+        return sign + (abs / 1000000).toFixed(2).replace('.', ',') + ' M Ft';
+      }
+      return formatFtFull(val);
+    }
+
+    // Alapértelmezett hivatkozás
+    function formatFt(val) {
+      return formatFtFull(val);
+    }
+    function setScaleMode(mode) {
+      currentScaleType = mode; capOutliers = false;
+      document.getElementById('btnLinear').className = (mode === 'linear' && !capOutliers) ? 'btn active' : 'btn';
+      document.getElementById('btnLog').className = (mode === 'logarithmic') ? 'btn active' : 'btn';
+      document.getElementById('btnCap').className = 'btn';
+      updateTrendChart();
+    }
+
+    function toggleCapOutliers() {
+      capOutliers = !capOutliers;
+      if (capOutliers) currentScaleType = 'linear';
+      document.getElementById('btnLinear').className = (!capOutliers && currentScaleType === 'linear') ? 'btn active' : 'btn';
+      document.getElementById('btnLog').className = (currentScaleType === 'logarithmic' && !capOutliers) ? 'btn active' : 'btn';
+      document.getElementById('btnCap').className = capOutliers ? 'btn active' : 'btn';
+      updateTrendChart();
+    }
+
+    function getTrendChartConfig() {
+      const selectedYear = document.getElementById('trendYearFilter').value;
+      const excludeTransfers = document.getElementById('excludeTransfersGlobal').checked;
+      const themeColors = getChartThemeColors();
+
+      let targetMonths = allMonthsAsc.slice();
+      if (selectedYear !== 'all') { targetMonths = targetMonths.filter(m => m.startsWith(selectedYear)); }
+
+      const expenses = {}; const incomes = {};
+      targetMonths.forEach(m => { expenses[m] = 0; incomes[m] = 0; });
+
+      data.forEach(d => {
+        if (targetMonths.includes(d.honap)) {
+          if (d.osszeg < 0) {
+            if (!(excludeTransfers && d.isTransfer)) expenses[d.honap] += Math.abs(d.osszeg);
+          } else {
+            incomes[d.honap] += d.osszeg;
+          }
+        }
+      });
+
+      const capLimit = 3000000;
+      const expenseData = targetMonths.map(m => {
+        let val = capOutliers ? Math.min(expenses[m], capLimit) : expenses[m];
+        return (currentScaleType === 'logarithmic' && val <= 0) ? null : val;
+      });
+      const incomeData = targetMonths.map(m => {
+        let val = capOutliers ? Math.min(incomes[m], capLimit) : incomes[m];
+        return (currentScaleType === 'logarithmic' && val <= 0) ? null : val;
+      });
+
+      const expVals = Object.values(expenses);
+      const avgExp = expVals.length ? (expVals.reduce((a, b) => a + b, 0) / expVals.length) : 0;
+      const avgLine = targetMonths.map(() => avgExp);
+
+      return {
+        data: {
+          labels: targetMonths,
+          datasets: [
+            { type: 'line', label: 'Havi átlag kiadás', data: avgLine, borderColor: '#f59e0b', borderWidth: 2, borderDash: [5, 5], pointRadius: 0, fill: false },
+            { type: 'bar', label: 'Valós Kiadások', data: expenseData, backgroundColor: '#f87171', borderRadius: 4 },
+            { type: 'bar', label: 'Bevételek', data: incomeData, backgroundColor: '#34d399', borderRadius: 4 }
+          ]
+        },
+        options: {
+          responsive: true, maintainAspectRatio: false,
+          plugins: {
+            legend: { labels: { color: themeColors.text } },
+            tooltip: { callbacks: { label: function (ctx) { return ctx.dataset.label + ': ' + formatFt(ctx.raw); } } }
+          },
+          scales: {
+            x: { grid: { display: false }, ticks: { color: themeColors.text, maxRotation: 45 } },
+            y: {
+              type: currentScaleType, grid: { color: themeColors.grid },
+              min: currentScaleType === 'logarithmic' ? 1000 : 0,
+              ticks: {
+                color: themeColors.text, callback: function (value) {
+                  if (value >= 1000000) return (value / 1000000) + 'M Ft';
+                  if (value >= 1000) return (value / 1000) + 'e Ft';
+                  return value;
+                }
+              }
+            }
+          }
+        }
+      };
+    }
+
+    function updateTrendChart() {
+      if (trendChart) trendChart.destroy();
+      trendChart = new Chart(document.getElementById('monthlyTrendChart').getContext('2d'), getTrendChartConfig());
+      if (modalChart) {
+        modalChart.destroy();
+        modalChart = new Chart(document.getElementById('modalTrendChart').getContext('2d'), getTrendChartConfig());
+      }
+    }
+    function openModal() {
+      document.getElementById('trendModal').style.display = 'block';
+      if (modalChart) modalChart.destroy();
+      modalChart = new Chart(document.getElementById('modalTrendChart').getContext('2d'), getTrendChartConfig());
+    }
+    function closeModal() {
+      document.getElementById('trendModal').style.display = 'none';
+      if (modalChart) { modalChart.destroy(); modalChart = null; }
+    }
+
+    function switchViewMode() {
+      const mode = document.getElementById('viewMode').value;
+      document.getElementById('monthSelectorContainer').style.display = (mode === 'month') ? 'flex' : 'none';
+      document.getElementById('yearSelectorContainer').style.display = (mode === 'year') ? 'flex' : 'none';
+      document.getElementById('rangeSelectorContainer').style.display = (mode === 'range') ? 'flex' : 'none';
+      renderDetails();
+    }
+
+    let currentPeriodItems = [];
+
+    function renderDetails() {
+      const mode = document.getElementById('viewMode').value;
+      const excludeTransfers = document.getElementById('excludeTransfersGlobal').checked;
+      const themeColors = getChartThemeColors();
+
+      let items = [];
+      let title = "Időszak statisztikái"; let monthCount = 1;
+      let prevMonthItems = [];
+
+      if (data.length > 0) {
+        if (mode === 'month') {
+          const m = document.getElementById('monthSelect').value;
+          items = data.filter(d => d.honap === m);
+          title = `Hónap elemzése: ${m}`;
+          const mIdx = allMonthsAsc.indexOf(m);
+          if (mIdx > 0) prevMonthItems = data.filter(d => d.honap === allMonthsAsc[mIdx - 1]);
+        } else if (mode === 'year') {
+          const y = document.getElementById('yearSelect').value;
+          items = data.filter(d => d.ev === y);
+          monthCount = new Set(items.map(d => d.honap)).size || 1;
+          title = `Év elemzése: ${y}`;
+        } else {
+          let start = document.getElementById('rangeStart').value;
+          let end = document.getElementById('rangeEnd').value;
+          if (start > end) { const tmp = start; start = end; end = tmp; }
+          items = data.filter(d => d.honap >= start && d.honap <= end);
+          monthCount = new Set(items.map(d => d.honap)).size || 1;
+          title = `Intervallum: ${start} - ${end}`;
+        }
+      }
+
+      currentPeriodItems = items;
+      document.getElementById('detailPeriodTitle').innerText = title;
+      document.getElementById('periodDurationBadge').innerText = monthCount + ' hónap';
+
+      let expTotal = 0; let incTotal = 0; let transTotal = 0; let recTotal = 0;
+      let atmTotal = 0; let atmCount = 0;
+
+      const catSums = {};
+      const merchantSums = {};
+      const heatMapData = [0, 0, 0, 0, 0, 0, 0];
+
+      items.forEach(d => {
+        if (d.osszeg < 0) {
+          const val = Math.abs(d.osszeg);
+          if (d.isAtm) { atmTotal += val; atmCount++; }
+
+          if (d.isTransfer) {
+            transTotal += val;
+          } else {
+            if (!excludeTransfers || !d.isTransfer) {
+              expTotal += val;
+              catSums[d.smartCat] = (catSums[d.smartCat] || 0) + val;
+
+              let mName = d.partner.trim();
+              if (mName && mName !== "Egyéb / Ismeretlen") merchantSums[mName] = (merchantSums[mName] || 0) + val;
+              if (d.isRecurring) recTotal += val;
+              heatMapData[d.dayOfWeek] += val;
+            }
+          }
+        } else {
+          incTotal += d.osszeg;
+        }
+      });
+
+      // MoM mutató
+      const momInd = document.getElementById('momIndicator');
+      if (mode === 'month' && prevMonthItems.length > 0) {
+        let prevExp = 0;
+        prevMonthItems.forEach(d => { if (d.osszeg < 0 && !(excludeTransfers && d.isTransfer)) prevExp += Math.abs(d.osszeg); });
+        if (prevExp > 0) {
+          const diff = expTotal - prevExp;
+          const pct = (diff / prevExp) * 100;
+          const sign = diff > 0 ? '🔺 +' : '🔽 ';
+          const cColor = diff > 0 ? 'var(--danger)' : 'var(--success)';
+          momInd.innerHTML = `Előző hónaphoz képest: <strong style="color:${cColor}">${sign}${formatFtFull(Math.abs(diff))} (${diff > 0 ? '+' : ''}${pct.toFixed(1)}%)</strong>`;
+        } else { momInd.innerHTML = ""; }
+      } else { momInd.innerHTML = ""; }
+
+      const balance = incTotal - expTotal - transTotal;
+      const avgMonthlyExpense = expTotal / monthCount;
+
+      // KPI Kártyák okos formátummal és tooltipben a pontos forintösszeggel
+      const expEl = document.getElementById('detailExpense');
+      expEl.innerText = formatFtCompact(expTotal);
+      expEl.title = formatFtFull(expTotal);
+
+      const incEl = document.getElementById('detailIncome');
+      incEl.innerText = formatFtCompact(incTotal);
+      incEl.title = formatFtFull(incTotal);
+
+      const transEl = document.getElementById('detailTransfers');
+      transEl.innerText = formatFtCompact(transTotal);
+      transEl.title = formatFtFull(transTotal);
+
+      const recEl = document.getElementById('detailRecurring');
+      recEl.innerText = formatFtCompact(recTotal);
+      recEl.title = formatFtFull(recTotal);
+
+      const balEl = document.getElementById('detailBalance');
+      balEl.innerText = (balance > 0 ? '+' : '') + formatFtCompact(balance);
+      balEl.title = (balance > 0 ? '+' : '') + formatFtFull(balance);
+      balEl.style.color = balance >= 0 ? 'var(--success)' : 'var(--danger)';
+
+      const avgEl = document.getElementById('detailAvgExpense');
+      avgEl.innerText = formatFtCompact(avgMonthlyExpense);
+      avgEl.title = formatFtFull(avgMonthlyExpense);
+
+      // ATM blokk
+      const atmEl = document.getElementById('atmTotal');
+      atmEl.innerText = formatFtCompact(atmTotal);
+      atmEl.title = formatFtFull(atmTotal);
+
+      const atmRatio = expTotal > 0 ? ((atmTotal / expTotal) * 100).toFixed(1) : 0;
+      document.getElementById('atmRatio').innerText = atmRatio + "%";
+      document.getElementById('atmSummary').innerText = `${atmCount} felvétel, átlagosan ${formatFtCompact(atmCount ? atmTotal / atmCount : 0)} / alkalom`;
+
+      // Kategória kördiagram
+      if (categoryChart) categoryChart.destroy();
+      categoryChart = new Chart(document.getElementById('categoryChart').getContext('2d'), {
+        type: 'doughnut',
+        data: {
+          labels: Object.keys(catSums),
+          datasets: [{ data: Object.values(catSums), backgroundColor: ['#f87171', '#fbbf24', '#38bdf8', '#818cf8', '#f472b6', '#a78bfa', '#cbd5e1', '#34d399', '#fb923c'] }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: {
+              position: 'bottom',
+              labels: { color: themeColors.text, boxWidth: 10, font: { size: 10 } }
+            }
+          }
+        }
+      });
+
+      renderBurndown(items, prevMonthItems, themeColors);
+
+      // Top partnerek (csonkítás megelőzésére kompakt összeggel, title-ben a pontossal)
+      const topMerchants = Object.entries(merchantSums).sort((a, b) => b[1] - a[1]).slice(0, 5);
+      let merchHTML = "";
+      topMerchants.forEach(m => {
+        const pct = expTotal > 0 ? ((m[1] / expTotal) * 100).toFixed(1) : 0;
+        merchHTML += `<div class="list-item"><span class="list-name" title="${m[0]}">${m[0]}</span> <span class="list-value" title="${formatFtFull(m[1])}">${formatFtCompact(m[1])} <span style="color:var(--text-muted); font-size:0.75rem;">(${pct}%)</span></span></div>`;
+      });
+      document.getElementById('topMerchantsList').innerHTML = merchHTML || '<div class="list-item" style="color:var(--text-muted);">Nincs adat</div>';
+
+      // Fix díjak
+      const recItems = {};
+      items.filter(d => d.osszeg < 0 && d.isRecurring).forEach(d => {
+        const key = d.partner || d.kozlemeny || "Fix tétel";
+        recItems[key] = (recItems[key] || 0) + Math.abs(d.osszeg);
+      });
+      const topRec = Object.entries(recItems).sort((a, b) => b[1] - a[1]).slice(0, 5);
+      let recHTML = "";
+      topRec.forEach(m => {
+        recHTML += `<div class="list-item"><span class="list-name" title="${m[0]}">${m[0]}</span> <span class="list-value" title="${formatFtFull(m[1])}">${formatFtCompact(m[1])}</span></div>`;
+      });
+      document.getElementById('recurringList').innerHTML = recHTML || '<div class="list-item" style="color:var(--text-muted);">Nincs detektált fix díj</div>';
+
+      // Hőtérkép
+      const maxHm = Math.max(...heatMapData, 1);
+      const hmContainer = document.getElementById('hmCells');
+      hmContainer.innerHTML = "";
+      heatMapData.forEach(val => {
+        const intensity = val / maxHm;
+        const alpha = val > 0 ? 0.2 + (intensity * 0.8) : 0.05;
+        const bg = `rgba(239, 68, 68, ${alpha})`;
+        hmContainer.innerHTML += `<div class="hm-cell" title="${formatFtFull(val)}" style="background: ${bg};">${val > 0 ? (val >= 1000000 ? (val / 1000000).toFixed(1) + 'M' : (val / 1000).toFixed(0) + 'k') : '0'}</div>`;
+      });
+
+      renderInflationTable();
+      updateTable();
+    }
+
+    function renderBurndown(currentItems, prevItems, themeColors) {
+      const days = Array.from({ length: 31 }, (_, i) => i + 1);
+      const currCumulative = Array(31).fill(0);
+      const prevCumulative = Array(31).fill(0);
+
+      let runningCurr = 0;
+      let runningPrev = 0;
+
+      const currDaily = Array(32).fill(0);
+      currentItems.forEach(d => {
+        if (d.osszeg < 0 && !d.isTransfer) currDaily[d.nap_szam] += Math.abs(d.osszeg);
+      });
+      for (let i = 1; i <= 31; i++) {
+        runningCurr += currDaily[i];
+        currCumulative[i - 1] = runningCurr;
+      }
+
+      if (prevItems && prevItems.length > 0) {
+        const prevDaily = Array(32).fill(0);
+        prevItems.forEach(d => {
+          if (d.osszeg < 0 && !d.isTransfer) prevDaily[d.nap_szam] += Math.abs(d.osszeg);
+        });
+        for (let i = 1; i <= 31; i++) {
+          runningPrev += prevDaily[i];
+          prevCumulative[i - 1] = runningPrev;
+        }
+      }
+
+      if (burndownChart) burndownChart.destroy();
+      burndownChart = new Chart(document.getElementById('burndownChart').getContext('2d'), {
+        type: 'line',
+        data: {
+          labels: days.map(d => d + '.'),
+          datasets: [
+            {
+              label: 'Kiválasztott időszak',
+              data: currCumulative,
+              borderColor: '#38bdf8',
+              backgroundColor: 'rgba(56, 189, 248, 0.1)',
+              borderWidth: 2.5,
+              tension: 0.2,
+              fill: true
+            },
+            {
+              label: 'Előző hónap lefutása',
+              data: prevItems.length ? prevCumulative : [],
+              borderColor: themeColors.text,
+              borderWidth: 1.5,
+              borderDash: [4, 4],
+              pointRadius: 0,
+              fill: false
+            }
+          ]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { labels: { color: themeColors.text } } },
+          scales: {
+            x: { grid: { color: themeColors.grid }, ticks: { color: themeColors.text } },
+            y: { grid: { color: themeColors.grid }, ticks: { color: themeColors.text, callback: v => (v / 1000) + 'e Ft' } }
+          }
+        }
+      });
+    }
+
+    function renderInflationTable() {
+      const topKeys = ["spar", "lidl", "aldi", "tesco", "mol", "omv"];
+      const storeStats = {};
+
+      data.forEach(d => {
+        if (d.osszeg < 0 && !d.isTransfer) {
+          const p = (d.partner + " " + d.kozlemeny).toLowerCase();
+          for (const key of topKeys) {
+            if (p.includes(key)) {
+              if (!storeStats[key]) storeStats[key] = {};
+              if (!storeStats[key][d.ev]) storeStats[key][d.ev] = { sum: 0, count: 0 };
+              storeStats[key][d.ev].sum += Math.abs(d.osszeg);
+              storeStats[key][d.ev].count++;
+              break;
+            }
+          }
+        }
+      });
+
+      const container = document.getElementById('inflationTable');
+      let html = '<table style="margin-top:4px;"><thead><tr><th>Kereskedő</th>';
+      allYearsAsc.forEach(y => html += `<th style="text-align:right;">${y}</th>`);
+      html += '</tr></thead><tbody>';
+
+      let hasData = false;
+      Object.entries(storeStats).forEach(([store, years]) => {
+        hasData = true;
+        html += `<tr><td style="font-weight:600; text-transform:uppercase;">${store}</td>`;
+        allYearsAsc.forEach(y => {
+          if (years[y] && years[y].count > 0) {
+            const avg = Math.round(years[y].sum / years[y].count);
+            html += `<td style="text-align:right;">${formatFt(avg)}</td>`;
+          } else {
+            html += '<td style="text-align:right; color:var(--text-muted);">-</td>';
+          }
+        });
+        html += '</tr>';
+      });
+      html += '</tbody></table>';
+      container.innerHTML = hasData ? html : '<span style="color:var(--text-muted);">Nincs elegendő adat.</span>';
+    }
+
+    let activeFilteredList = [];
+
+    function updateTable() {
+      let items = currentPeriodItems.slice();
+      const typeMode = document.getElementById('typeFilter').value;
+
+      items = items.filter(d => {
+        if (typeMode === 'expense') return d.osszeg < 0 && !d.isTransfer;
+        if (typeMode === 'income') return d.osszeg > 0;
+        if (typeMode === 'atm') return d.isAtm;
+        if (typeMode === 'recurring') return d.osszeg < 0 && d.isRecurring;
+        if (typeMode === 'transfer') return d.isTransfer;
+        return true;
+      });
+
+      // --- OKOS TÖBBMENETES KERESÉS (VAGY, ÉS, KIZÁRÁS) ---
+      const rawQuery = document.getElementById('searchInput').value.toLowerCase().trim();
+      if (rawQuery) {
+        // Vesszővel vagy függőleges vonallal elválasztva: VAGY ágak
+        const orClauses = rawQuery.split(/[,|]/).map(c => c.trim()).filter(c => c.length > 0);
+
+        items = items.filter(d => {
+          const targetStr = (d.partner + " " + d.kozlemeny + " " + d.smartCat).toLowerCase();
+
+          // Ha legalább az egyik VAGY ágnak megfelel
+          return orClauses.some(clause => {
+            // Szóközök mentén bontva: ÉS feltételek és KIZÁRÁSOK (-)
+            const terms = clause.split(/\s+/).filter(t => t.length > 0);
+
+            return terms.every(term => {
+              if (term.startsWith('-')) {
+                const excludeTerm = term.slice(1);
+                return excludeTerm ? !targetStr.includes(excludeTerm) : true;
+              }
+              return targetStr.includes(term);
+            });
+          });
+        });
+      }
+
+      const sortMode = document.getElementById('sortSelect').value;
+      items.sort((a, b) => {
+        if (sortMode === 'amount_abs_desc') return Math.abs(b.osszeg) - Math.abs(a.osszeg);
+        if (sortMode === 'date_desc') return b.datum.localeCompare(a.datum);
+        if (sortMode === 'date_asc') return a.datum.localeCompare(b.datum);
+        return 0;
+      });
+
+      activeFilteredList = items;
+
+      // Szűrt lista összegzése (pl. mennyi az összes talált munkabér)
+      const summaryEl = document.getElementById('tableFilterSummary');
+      if (summaryEl) {
+        if (rawQuery) {
+          const filteredInc = items.filter(d => d.osszeg > 0).reduce((acc, cur) => acc + cur.osszeg, 0);
+          const filteredExp = items.filter(d => d.osszeg < 0).reduce((acc, cur) => acc + Math.abs(cur.osszeg), 0);
+
+          let parts = [`${items.length} db tétel`];
+          if (filteredInc > 0) parts.push(`<span style="color:var(--success);">Bevétel: +${formatFtCompact(filteredInc)}</span>`);
+          if (filteredExp > 0) parts.push(`<span style="color:var(--danger);">Kiadás: -${formatFtCompact(filteredExp)}</span>`);
+
+          summaryEl.innerHTML = parts.join(' | ');
+        } else {
+          summaryEl.innerHTML = `${items.length} db tranzakció`;
+        }
+      }
+
+      const tbody = document.getElementById('txTable');
+      tbody.innerHTML = '';
+      if (items.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="5" style="text-align: center; color: var(--text-muted); padding: 18px;">Nincs a szűrésnek megfelelő találat.</td></tr>';
+        return;
+      }
+
+      items.slice(0, 150).forEach(d => {
+        const isInc = d.osszeg > 0;
+        let cClass = isInc ? 'amount-income' : 'amount-expense';
+        if (d.isTransfer && !isInc) cClass = 'amount-neutral';
+
+        const sign = isInc ? '+' : '-';
+        const badges = `
+          <span class="badge" style="background: var(--accent); color: #fff;">${d.smartCat}</span>
+          ${d.isAtm ? '<span class="badge" style="background: #e11d48; color: #fff;">🏧 ATM</span>' : ''}
+          ${d.isRecurring ? '<span class="badge" style="background: #f59e0b; color: #fff;">🔄 Fix díj</span>' : ''}
+          ${d.isTransfer ? '<span class="badge" style="background: #64748b; color: #fff;">➡️ Átvezetés</span>' : ''}
+        `;
+
+        tbody.innerHTML += `
+          <tr>
+            <td style="color:var(--text-muted);">${d.datum}</td>
+            <td style="font-weight:500;">${d.partner || '-'}</td>
+            <td style="font-size:0.8rem; color:var(--text-muted); max-width:220px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${d.kozlemeny}">${d.kozlemeny || '-'}</td>
+            <td>${badges}</td>
+            <td class="${cClass}">${sign}${formatFtFull(Math.abs(d.osszeg))}</td>
+          </tr>
+        `;
+      });
+    }
+
+    function exportFilteredCSV() {
+      if (!activeFilteredList.length) {
+        alert("Nincs exportálható adat!");
+        return;
+      }
+
+      let csv = "\uFEFFDátum;Partner;Közlemény;Kategória;Összeg (Ft)\n";
+      activeFilteredList.forEach(d => {
+        const cleanPartner = (d.partner || '').replace(/;/g, ' ');
+        const cleanMemo = (d.kozlemeny || '').replace(/;/g, ' ').replace(/\n/g, ' ');
+        csv += `${d.datum};"${cleanPartner}";"${cleanMemo}";"${d.smartCat}";${d.osszeg}\n`;
+      });
+
+      const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.setAttribute("href", url);
+      link.setAttribute("download", `otp_riport_${document.getElementById('viewMode').value}.csv`);
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+    }
+
+    function openRuleModal() { document.getElementById('ruleModal').style.display = 'block'; }
+    function closeRuleModal() { document.getElementById('ruleModal').style.display = 'none'; }
+
+    function saveCustomRule() {
+      const kw = document.getElementById('newKeyword').value.trim();
+      const cat = document.getElementById('newCategory').value.trim();
+      if (!kw || !cat) {
+        alert("Töltsd ki mindkét mezőt!");
+        return;
+      }
+
+      const newRule = { name: cat, keywords: [kw] };
+      let currentStored = [];
+      try {
+        currentStored = JSON.parse(localStorage.getItem('otp_user_rules')) || [];
+      } catch (e) { }
+
+      currentStored.unshift(newRule);
+      localStorage.setItem('otp_user_rules', JSON.stringify(currentStored));
+      baseRules.unshift(newRule);
+
+      processDataWithRules();
+      renderDetails();
+      closeRuleModal();
+      document.getElementById('newKeyword').value = '';
+      document.getElementById('newCategory').value = '';
+    }
+
+    window.addEventListener('keydown', e => {
+      if (e.key === 'Escape') { closeModal(); closeRuleModal(); }
+    });
+
+    // Indulás: téma beállítása és korábban betöltött adatok visszaállítása IndexedDB-ből
+    (async function boot() {
+      applyTheme(getStoredTheme());
+      const saved = await loadStateFromDB();
+      if (saved && Array.isArray(saved.records) && saved.records.length > 0) {
+        rawData = saved.records;
+        document.getElementById('fileSummary').innerText = saved.summaryText || `${rawData.length} tranzakció`;
+      }
+      initDashboard();
+    })();
+  </script>
+</body>
+
+</html>
